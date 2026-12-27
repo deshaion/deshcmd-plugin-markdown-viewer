@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "dev.deshhub.deshcmd.markdown",
+  "version": "0.1.0",
+  "abi_major": 1,
+  "libraries": {
+    "x86_64-unknown-linux-gnu": "libdeshcmd_markdown.so",
+    "aarch64-unknown-linux-gnu": "libdeshcmd_markdown.so",
+    "x86_64-apple-darwin": "libdeshcmd_markdown.dylib",
+    "aarch64-apple-darwin": "libdeshcmd_markdown.dylib",
+    "x86_64-pc-windows-msvc": "deshcmd_markdown.dll",
+    "aarch64-pc-windows-msvc": "deshcmd_markdown.dll"
+  },
+  "extensions": ["md", "markdown"],
+  "views": ["document.v1"],
+  "prefetch": "nearby"
+}
