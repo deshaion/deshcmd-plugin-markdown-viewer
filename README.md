@@ -4,6 +4,8 @@ The standalone viewer renders local UTF-8 `.md` and `.markdown` files in F3 Quic
 
 ## Build and install
 
+The plugin requires macOS 12.0 (Monterey) or newer on both Intel and Apple Silicon.
+
 1. Download the ZIP for your platform from the GitHub release’s **Assets**.
 2. In DeshCmd, open **Settings → Quick View → Plugins** and expand **Plugin folders**. Extract the ZIP into one of the listed roots so that `dev.deshhub.deshcmd.markdown` contains `plugin.json` and the native library.
 3. Click **Rescan**, enable `dev.deshhub.deshcmd.markdown`, and save. Select [sample.md](sample.md) in a file pane and press **F3**.

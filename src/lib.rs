@@ -4,10 +4,6 @@ use std::{fs::File, io::Read};
 
 const SOURCE_BYTES: u64 = 512 * 1024;
 const PREFETCH_BYTES: u64 = 64 * 1024;
-// Math extensions are negotiated with the host while the SDK pin predates them.
-const DOCUMENT_MATH: u64 = 1 << 10;
-const INLINE_MATH: u32 = 1 << 13;
-const DISPLAY_MATH: u32 = 1 << 14;
 
 const READING_STYLE: &str = r#"{
     "version": 1,
@@ -341,8 +337,8 @@ fn parse(
             }
             Event::Code(text) => block.append(&text, style_flags(&styles) | abi::INLINE_CODE)?,
             Event::InlineMath(text) => {
-                let math = if views & DOCUMENT_MATH != 0 {
-                    INLINE_MATH
+                let math = if views & abi::DOCUMENT_MATH != 0 {
+                    abi::INLINE_MATH
                 } else {
                     0
                 };
@@ -350,7 +346,7 @@ fn parse(
             }
             Event::DisplayMath(text) => {
                 let text = format!("$${text}$$");
-                if views & DOCUMENT_MATH != 0
+                if views & abi::DOCUMENT_MATH != 0
                     && matches!(block.kind, None | Some(Block::ListLine))
                     && table.widths.is_empty()
                     && styles.is_empty()
@@ -359,7 +355,7 @@ fn parse(
                     let run = TextRun {
                         start: 0,
                         end: text.len() as u32,
-                        styles: DISPLAY_MATH,
+                        styles: abi::DISPLAY_MATH,
                     };
                     emit(Block::Paragraph, &text, &[run])?;
                 } else {
@@ -509,7 +505,7 @@ impl PendingBlock {
             if let Some(last) = self.runs.last_mut()
                 && last.end as usize == start
                 && last.styles == styles
-                && styles & INLINE_MATH == 0
+                && styles & abi::INLINE_MATH == 0
             {
                 last.end = end as u32;
             } else {
@@ -549,7 +545,7 @@ mod tests {
         let mut blocks = Vec::new();
         parse(
             "- Example\n$$x^2$$\n- Next",
-            DOCUMENT_MATH,
+            abi::DOCUMENT_MATH,
             || Ok(()),
             |kind, text, runs| {
                 blocks.push((
@@ -568,7 +564,7 @@ mod tests {
             (
                 Block::Paragraph as u32,
                 "$$x^2$$".into(),
-                Some(DISPLAY_MATH)
+                Some(abi::DISPLAY_MATH)
             )
         );
         assert_eq!(blocks[2].1, "• Next");
@@ -586,7 +582,7 @@ mod tests {
                 |_, text, runs| {
                     let math = runs
                         .iter()
-                        .filter(|run| run.styles & (INLINE_MATH | DISPLAY_MATH) != 0)
+                        .filter(|run| run.styles & (abi::INLINE_MATH | abi::DISPLAY_MATH) != 0)
                         .map(|run| {
                             (
                                 text[run.start as usize..run.end as usize].to_owned(),
@@ -601,9 +597,9 @@ mod tests {
             .unwrap();
             blocks
         };
-        let rich = render(DOCUMENT_MATH);
-        assert_eq!(rich[0].1, [("$x^2$".into(), INLINE_MATH)]);
-        assert_eq!(rich[1].1, [("$$\\frac{1}{2}$$".into(), DISPLAY_MATH)]);
+        let rich = render(abi::DOCUMENT_MATH);
+        assert_eq!(rich[0].1, [("$x^2$".into(), abi::INLINE_MATH)]);
+        assert_eq!(rich[1].1, [("$$\\frac{1}{2}$$".into(), abi::DISPLAY_MATH)]);
         assert_eq!(
             render(0),
             rich.into_iter()
