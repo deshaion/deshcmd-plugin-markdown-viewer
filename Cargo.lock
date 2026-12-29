@@ -74,13 +74,13 @@ dependencies = [
 
 [[package]]
 name = "deshcmd-viewer-abi"
-version = "0.3.1"
-source = "git+https://github.com/deshaion/deshcmd.git?rev=429d55fd26f1de0e530c1589b6f909de7d7f18a8#429d55fd26f1de0e530c1589b6f909de7d7f18a8"
+version = "0.3.4"
+source = "git+https://github.com/deshaion/deshcmd.git?rev=5efacd3fdfb1012631dd5ce4162a1e06756423a8#5efacd3fdfb1012631dd5ce4162a1e06756423a8"
 
 [[package]]
 name = "deshcmd-viewer-host"
-version = "0.3.1"
-source = "git+https://github.com/deshaion/deshcmd.git?rev=429d55fd26f1de0e530c1589b6f909de7d7f18a8#429d55fd26f1de0e530c1589b6f909de7d7f18a8"
+version = "0.3.4"
+source = "git+https://github.com/deshaion/deshcmd.git?rev=5efacd3fdfb1012631dd5ce4162a1e06756423a8#5efacd3fdfb1012631dd5ce4162a1e06756423a8"
 dependencies = [
  "blake3",
  "deshcmd-viewer-abi",
@@ -93,8 +93,8 @@ dependencies = [
 
 [[package]]
 name = "deshcmd-viewer-sdk"
-version = "0.3.1"
-source = "git+https://github.com/deshaion/deshcmd.git?rev=429d55fd26f1de0e530c1589b6f909de7d7f18a8#429d55fd26f1de0e530c1589b6f909de7d7f18a8"
+version = "0.3.4"
+source = "git+https://github.com/deshaion/deshcmd.git?rev=5efacd3fdfb1012631dd5ce4162a1e06756423a8#5efacd3fdfb1012631dd5ce4162a1e06756423a8"
 dependencies = [
  "deshcmd-viewer-abi",
 ]

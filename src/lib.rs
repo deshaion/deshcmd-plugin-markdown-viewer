@@ -4,19 +4,10 @@ use std::{fs::File, io::Read};
 
 const SOURCE_BYTES: u64 = 512 * 1024;
 const PREFETCH_BYTES: u64 = 64 * 1024;
-
-// Request and run extensions implemented by the DeshCmd document host.
-const DOCUMENT_DECORATIONS: u64 = 64;
-const DOCUMENT_IMAGES: u64 = 128;
-const DOCUMENT_LINKS: u64 = 256;
-const DOCUMENT_PRESENTATION: u64 = 512;
-const PRESENTATION: u32 = 1 << 12;
-const LINK: u32 = 16;
-const QUOTE: u32 = 32;
-const RULE: u32 = 64;
-const IMAGE: u32 = 128;
-const HEADING_LEVEL_SHIFT: u32 = 8;
-const LINK_TARGET: u32 = 1 << 11;
+// Math extensions are negotiated with the host while the SDK pin predates them.
+const DOCUMENT_MATH: u64 = 1 << 10;
+const INLINE_MATH: u32 = 1 << 13;
+const DISPLAY_MATH: u32 = 1 << 14;
 
 const READING_STYLE: &str = r#"{
     "version": 1,
@@ -116,23 +107,35 @@ fn render(
     let source = std::str::from_utf8(&bytes).map_err(|_| Failure::Unsupported)?;
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut budget = request.max_bytes();
+    if request.views() & abi::DOCUMENT_PRESENTATION != 0 {
+        let cost = document_cost(READING_STYLE, 1);
+        budget = budget.checked_sub(cost).ok_or(too_large)?;
+        output.document_style(READING_STYLE)?;
+    }
     let mut emitted = false;
     parse(
         source,
         request.views(),
         || check_cancelled(request),
         |kind, text, runs| {
-            let cost = abi::DOCUMENT_BLOCK_BYTES + text.len() as u64 + size_of_val(runs) as u64;
+            let cost = document_cost(text, runs.len());
             budget = budget.checked_sub(cost).ok_or(too_large)?;
             output.styled_block(kind, text, runs)?;
-            emitted |= !matches!(runs, [run] if run.styles == PRESENTATION);
+            emitted = true;
             Ok(())
         },
     )?;
     if !emitted {
+        if budget < document_cost("", 0) {
+            return Err(too_large);
+        }
         output.block(Block::Paragraph, "")?;
     }
     Ok(())
+}
+
+fn document_cost(text: &str, runs: usize) -> u64 {
+    abi::DOCUMENT_BLOCK_BYTES + text.len() as u64 + (runs * size_of::<TextRun>()) as u64
 }
 
 fn parse(
@@ -141,7 +144,7 @@ fn parse(
     check: impl Fn() -> Result<(), Failure>,
     mut emit: impl FnMut(Block, &str, &[TextRun]) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let decorations = views & DOCUMENT_DECORATIONS != 0;
+    let decorations = views & abi::DOCUMENT_DECORATIONS != 0;
     let mut block = PendingBlock {
         decorations,
         ..PendingBlock::default()
@@ -152,22 +155,68 @@ fn parse(
     let mut links = Vec::new();
     let mut image: Option<(usize, pulldown_cmark::CowStr<'_>, String)> = None;
     check()?;
-    // The pinned SDK predates Output::document_style. Use its equivalent
-    // styled-block representation only when the host advertises support.
-    if views & DOCUMENT_PRESENTATION != 0 {
-        let run = TextRun {
-            start: 0,
-            end: READING_STYLE.len() as u32,
-            styles: PRESENTATION,
-        };
-        emit(Block::Paragraph, READING_STYLE, &[run])?;
-    }
     let parser = Parser::new_ext(
         source,
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES,
+        Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_TABLES
+            | Options::ENABLE_MATH
+            | Options::ENABLE_WIKILINKS,
     );
-    for event in parser {
+    let mut literal_range = None;
+    for (event, range) in parser.into_offset_iter() {
         check()?;
+        if let Some(literal) = &literal_range {
+            if literal == &range && matches!(event, Event::End(TagEnd::Image | TagEnd::Link)) {
+                literal_range = None;
+            }
+            continue;
+        }
+        // Preserve ordinary wiki links and non-image embeds as literal text.
+        if image.is_none() {
+            match &event {
+                Event::Start(Tag::Image {
+                    link_type: LinkType::WikiLink { .. },
+                    dest_url,
+                    ..
+                }) if views & abi::DOCUMENT_IMAGES != 0
+                    && table.widths.is_empty()
+                    && dest_url.rsplit_once('.').is_some_and(|(_, ext)| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "png"
+                                | "jpg"
+                                | "jpeg"
+                                | "gif"
+                                | "webp"
+                                | "bmp"
+                                | "ico"
+                                | "tif"
+                                | "tiff"
+                        )
+                    }) =>
+                {
+                    block.flush(&mut emit)?;
+                    image = Some((1, format!("wiki:{dest_url}").into(), String::new()));
+                    continue;
+                }
+                Event::Start(
+                    Tag::Image {
+                        link_type: LinkType::WikiLink { .. },
+                        ..
+                    }
+                    | Tag::Link {
+                        link_type: LinkType::WikiLink { .. },
+                        ..
+                    },
+                ) => {
+                    literal_range = Some(range.clone());
+                    block.append(&source[range], style_flags(&styles))?;
+                    continue;
+                }
+                _ => {}
+            }
+        }
         if let Some((depth, destination, alt)) = &mut image {
             match event {
                 Event::Start(Tag::Image { .. }) => *depth += 1,
@@ -177,7 +226,7 @@ fn parse(
                     let run = TextRun {
                         start: 0,
                         end: alt.len() as u32,
-                        styles: IMAGE,
+                        styles: abi::IMAGE,
                     };
                     emit(Block::Paragraph, alt, &[run])?;
                     image = None;
@@ -186,6 +235,8 @@ fn parse(
                 Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
                     alt.push_str(&text)
                 }
+                Event::InlineMath(text) => alt.push_str(&format!("${text}$")),
+                Event::DisplayMath(text) => alt.push_str(&format!("$${text}$$")),
                 Event::SoftBreak | Event::HardBreak => alt.push(' '),
                 _ => {}
             }
@@ -193,7 +244,7 @@ fn parse(
         }
         match event {
             Event::Start(Tag::Image { dest_url, .. })
-                if views & DOCUMENT_IMAGES != 0 && table.widths.is_empty() =>
+                if views & abi::DOCUMENT_IMAGES != 0 && table.widths.is_empty() =>
             {
                 block.flush(&mut emit)?;
                 image = Some((1, dest_url, String::new()));
@@ -202,7 +253,7 @@ fn parse(
                 block.flush(&mut emit)?;
                 block.kind = Some(Block::Heading);
                 if decorations {
-                    block.heading_style = (level as u32) << HEADING_LEVEL_SHIFT;
+                    block.heading_style = (level as u32) << abi::HEADING_LEVEL_SHIFT;
                 }
                 block.append(&"######"[..level as usize], 0)?;
                 block.append(" ", 0)?;
@@ -270,14 +321,14 @@ fn parse(
             }) => {
                 let explicit = !matches!(link_type, LinkType::Autolink | LinkType::Email);
                 links.push(explicit.then_some(dest_url));
-                styles.push(style_flags(&styles) | if decorations { LINK } else { 0 });
+                styles.push(style_flags(&styles) | if decorations { abi::LINK } else { 0 });
             }
             Event::End(TagEnd::Link) => {
                 styles.pop();
                 if let Some(Some(destination)) = links.pop() {
                     block.append(" (", 0)?;
-                    let target_style = if views & DOCUMENT_LINKS != 0 {
-                        LINK_TARGET
+                    let target_style = if views & abi::DOCUMENT_LINKS != 0 {
+                        abi::LINK_TARGET
                     } else {
                         0
                     };
@@ -289,6 +340,32 @@ fn parse(
                 block.append(&text, style_flags(&styles))?;
             }
             Event::Code(text) => block.append(&text, style_flags(&styles) | abi::INLINE_CODE)?,
+            Event::InlineMath(text) => {
+                let math = if views & DOCUMENT_MATH != 0 {
+                    INLINE_MATH
+                } else {
+                    0
+                };
+                block.append(&format!("${text}$"), style_flags(&styles) | math)?;
+            }
+            Event::DisplayMath(text) => {
+                let text = format!("$${text}$$");
+                if views & DOCUMENT_MATH != 0
+                    && matches!(block.kind, None | Some(Block::ListLine))
+                    && table.widths.is_empty()
+                    && styles.is_empty()
+                {
+                    block.flush(&mut emit)?;
+                    let run = TextRun {
+                        start: 0,
+                        end: text.len() as u32,
+                        styles: DISPLAY_MATH,
+                    };
+                    emit(Block::Paragraph, &text, &[run])?;
+                } else {
+                    block.append(&text, style_flags(&styles))?;
+                }
+            }
             Event::SoftBreak => block.append(" ", style_flags(&styles))?,
             Event::HardBreak => block.append("\n", style_flags(&styles))?,
             Event::Start(Tag::Table(columns)) => {
@@ -329,7 +406,7 @@ fn parse(
             }
             Event::Rule => {
                 block.flush(&mut emit)?;
-                block.append("----------------", if decorations { RULE } else { 0 })?;
+                block.append("----------------", if decorations { abi::RULE } else { 0 })?;
                 block.flush(&mut emit)?;
             }
             // Image alt text arrives as ordinary inline events. No resources are loaded.
@@ -417,7 +494,7 @@ impl PendingBlock {
         let styles = styles
             | self.heading_style
             | if self.decorations && self.quote_depth > 0 {
-                QUOTE
+                abi::QUOTE
             } else {
                 0
             };
@@ -432,6 +509,7 @@ impl PendingBlock {
             if let Some(last) = self.runs.last_mut()
                 && last.end as usize == start
                 && last.styles == styles
+                && styles & INLINE_MATH == 0
             {
                 last.end = end as u32;
             } else {
@@ -467,37 +545,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_capable_hosts_receive_a_single_leading_style_record() {
-        for views in [
-            DOCUMENT_DECORATIONS,
-            DOCUMENT_DECORATIONS | DOCUMENT_PRESENTATION,
-        ] {
-            let mut records = Vec::new();
+    fn display_math_after_list_text_gets_its_own_paragraph() {
+        let mut blocks = Vec::new();
+        parse(
+            "- Example\n$$x^2$$\n- Next",
+            DOCUMENT_MATH,
+            || Ok(()),
+            |kind, text, runs| {
+                blocks.push((
+                    kind as u32,
+                    text.to_owned(),
+                    runs.first().map(|run| run.styles),
+                ));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].1.trim_end(), "• Example");
+        assert_eq!(
+            blocks[1],
+            (
+                Block::Paragraph as u32,
+                "$$x^2$$".into(),
+                Some(DISPLAY_MATH)
+            )
+        );
+        assert_eq!(blocks[2].1, "• Next");
+    }
+
+    #[test]
+    fn marks_math_runs_for_capable_hosts_and_preserves_literal_code() {
+        let source = "Café $x^2$ and `$y$`.\n\n$$\\frac{1}{2}$$";
+        let render = |views| {
+            let mut blocks = Vec::new();
             parse(
-                "hello",
+                source,
                 views,
                 || Ok(()),
                 |_, text, runs| {
-                    records.push((
-                        text.to_owned(),
-                        runs.first().map(|run| (run.styles, run.end)),
-                    ));
+                    let math = runs
+                        .iter()
+                        .filter(|run| run.styles & (INLINE_MATH | DISPLAY_MATH) != 0)
+                        .map(|run| {
+                            (
+                                text[run.start as usize..run.end as usize].to_owned(),
+                                run.styles,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    blocks.push((text.to_owned(), math));
                     Ok(())
                 },
             )
             .unwrap();
-            assert_eq!(records.pop(), Some(("hello".into(), None)));
-            if views & DOCUMENT_PRESENTATION != 0 {
-                assert_eq!(
-                    records.pop(),
-                    Some((
-                        READING_STYLE.into(),
-                        Some((PRESENTATION, READING_STYLE.len() as u32))
-                    ))
-                );
-            }
-            assert!(records.is_empty());
-        }
+            blocks
+        };
+        let rich = render(DOCUMENT_MATH);
+        assert_eq!(rich[0].1, [("$x^2$".into(), INLINE_MATH)]);
+        assert_eq!(rich[1].1, [("$$\\frac{1}{2}$$".into(), DISPLAY_MATH)]);
+        assert_eq!(
+            render(0),
+            rich.into_iter()
+                .map(|(text, _)| (text, Vec::new()))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -513,7 +625,7 @@ mod tests {
                     output = Some((
                         text.to_owned(),
                         runs.iter()
-                            .filter(|run| run.styles & LINK_TARGET != 0)
+                            .filter(|run| run.styles & abi::LINK_TARGET != 0)
                             .map(|run| text[run.start as usize..run.end as usize].to_owned())
                             .collect::<Vec<_>>(),
                     ));
@@ -523,10 +635,50 @@ mod tests {
             .unwrap();
             output.unwrap()
         };
-        let (text, targets) = render(DOCUMENT_DECORATIONS | DOCUMENT_LINKS);
+        let (text, targets) = render(abi::DOCUMENT_DECORATIONS | abi::DOCUMENT_LINKS);
         assert_eq!(text, "Café guide (docs/a%20b.md) and https://example.com/");
         assert_eq!(targets, ["docs/a%20b.md"]);
-        assert_eq!(render(DOCUMENT_DECORATIONS), (text, Vec::new()));
+        assert_eq!(render(abi::DOCUMENT_DECORATIONS), (text, Vec::new()));
+    }
+
+    #[test]
+    fn literal_wiki_links_preserve_paragraph_boundaries() {
+        let mut blocks = Vec::new();
+        parse(
+            "[[Note]]\n\n![[file.pdf]]\n\nafter",
+            abi::DOCUMENT_IMAGES,
+            || Ok(()),
+            |_, text, _| {
+                blocks.push(text.to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(blocks, ["[[Note]]", "![[file.pdf]]", "after"]);
+    }
+
+    #[test]
+    fn wiki_embeds_preserve_regular_links_and_code() {
+        let mut blocks = Vec::new();
+        parse(
+            "[[Note]] `![[code.png]]` ![[chart.png]] and ![[photo.jpg|caption]]",
+            abi::DOCUMENT_IMAGES,
+            || Ok(()),
+            |_, text, _| {
+                blocks.push(text.to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            blocks,
+            [
+                "[[Note]] ![[code.png]] ",
+                "chart.png\0wiki:chart.png",
+                " and ",
+                "caption\0wiki:photo.jpg"
+            ]
+        );
     }
 
     #[test]
@@ -547,11 +699,11 @@ mod tests {
             blocks
         };
         assert_eq!(render(0)[0].0, "Before Café after.");
-        let rich = render(128);
+        let rich = render(abi::DOCUMENT_IMAGES);
         assert_eq!(rich[0].0, "Before ");
-        assert_eq!(rich[1], ("Café\0images/a b.png".into(), Some(128)));
+        assert_eq!(rich[1], ("Café\0images/a b.png".into(), Some(abi::IMAGE)));
         assert_eq!(rich[2].0, " after.");
-        assert_eq!(rich[3], ("\0empty.png".into(), Some(128)));
+        assert_eq!(rich[3], ("\0empty.png".into(), Some(abi::IMAGE)));
     }
 
     #[test]
@@ -575,7 +727,7 @@ mod tests {
         let source = "> | A | B |\n> | --- | --- |\n> | Longer | Café |\n> | Z | é |";
         parse(
             source,
-            DOCUMENT_DECORATIONS,
+            abi::DOCUMENT_DECORATIONS,
             || Ok(()),
             |_, text, runs| {
                 assert_eq!(&text[runs[2].start as usize..runs[2].end as usize], " | ");
@@ -593,7 +745,7 @@ mod tests {
     #[test]
     fn aligns_rendered_cells_without_moving_styles_onto_padding() {
         let source = "| Element | Example |\n| --- | --- |\n| Emphasis | **strong** text |\n| Café | `a\\|b` |";
-        parse(source, DOCUMENT_DECORATIONS, || Ok(()), |_, text, runs| {
+        parse(source, abi::DOCUMENT_DECORATIONS, || Ok(()), |_, text, runs| {
             assert_eq!(text, "| Element  | Example     |\n| Emphasis | strong text |\n| Café     | a|b         |");
             let styled: Vec<_> = runs.iter().map(|run| &text[run.start as usize..run.end as usize]).collect();
             assert_eq!(styled, ["Element", "Example", "strong", "a|b"]);
@@ -631,16 +783,16 @@ mod tests {
         let mut lines = Vec::new();
         parse(
             source,
-            DOCUMENT_DECORATIONS | DOCUMENT_LINKS,
+            abi::DOCUMENT_DECORATIONS | abi::DOCUMENT_LINKS,
             || Ok(()),
             |_, text, runs| {
                 lines.push(text.to_owned());
                 for run in runs {
                     let span = &text[run.start as usize..run.end as usize];
-                    if run.styles & LINK != 0 {
+                    if run.styles & abi::LINK != 0 {
                         assert_eq!(span, "Café");
                     }
-                    if run.styles & LINK_TARGET != 0 {
+                    if run.styles & abi::LINK_TARGET != 0 {
                         assert_eq!(span, "notes.md");
                     }
                 }
@@ -669,7 +821,11 @@ mod tests {
             let mut blocks = Vec::new();
             parse(
                 source,
-                if decorations { DOCUMENT_DECORATIONS } else { 0 },
+                if decorations {
+                    abi::DOCUMENT_DECORATIONS
+                } else {
+                    0
+                },
                 || Ok(()),
                 |kind, text, runs| {
                     let runs = runs
@@ -685,7 +841,7 @@ mod tests {
 
             let heading = |level: u32| {
                 if decorations {
-                    level << HEADING_LEVEL_SHIFT
+                    level << abi::HEADING_LEVEL_SHIFT
                 } else {
                     0
                 }
@@ -702,14 +858,21 @@ mod tests {
             assert_eq!(blocks[2].1, "> link (https://example.com) and code");
             assert!(blocks[2].2.iter().any(|(text, styles)| {
                 text == "link"
-                    && *styles == abi::STRONG | if decorations { LINK | QUOTE } else { 0 }
+                    && *styles
+                        == abi::STRONG
+                            | if decorations {
+                                abi::LINK | abi::QUOTE
+                            } else {
+                                0
+                            }
             }));
             assert!(blocks[2].2.iter().any(|(text, styles)| {
-                text == "code" && *styles == abi::INLINE_CODE | if decorations { QUOTE } else { 0 }
+                text == "code"
+                    && *styles == abi::INLINE_CODE | if decorations { abi::QUOTE } else { 0 }
             }));
             assert_eq!(
                 blocks[3].2.first().map_or(0, |run| run.1),
-                if decorations { RULE } else { 0 }
+                if decorations { abi::RULE } else { 0 }
             );
         }
     }
