@@ -83,7 +83,7 @@ fn request(path: &Path) -> PreviewRequest<'_> {
 #[test]
 fn renders_commonmark_with_styles_and_inert_links() {
     with_viewer(|viewer, path| {
-        fs::write(path, "\u{feff}# Café\n\nA ***word***, `code` and ~~old~~. [Link](https://example.com/)\n\n3. First\n   - Nested\n4. Second\n\n```html\n  <p>literal</p>\n```\n\n<script>text</script>\n").unwrap();
+        fs::write(path, "\u{feff}# Café\n\nA ***word***, `code` and ~~old~~. [Link](https://example.com/)\n\n3. First\n   - Nested\n4. Second\n\n```html\n  <p>literal</p>\n```\n\n<script>text</script>\n\n![Local chart](media/chart.png)\n").unwrap();
         let request = request(path);
         let rendered = viewer.prepare(&request).unwrap();
         assert_eq!(viewer.prefetch(&request).unwrap(), rendered);
@@ -91,7 +91,7 @@ fn renders_commonmark_with_styles_and_inert_links() {
             panic!("expected a document");
         };
         assert_eq!(blocks[0].kind, BlockKind::Heading);
-        assert_eq!(blocks[0].text, "Café");
+        assert_eq!(blocks[0].text, "# Café");
         assert_eq!(
             blocks[1].text,
             "A word, code and old. Link (https://example.com/)"
@@ -121,6 +121,8 @@ fn renders_commonmark_with_styles_and_inert_links() {
         assert_eq!(blocks[5].kind, BlockKind::Code);
         assert_eq!(blocks[5].text, "  <p>literal</p>");
         assert_eq!(blocks[6].text.trim_end(), "<script>text</script>");
+        assert_eq!(blocks[7].text, "Local chart");
+        assert_eq!(blocks[7].kind, BlockKind::Paragraph);
     });
 }
 
