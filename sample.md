@@ -15,6 +15,30 @@ fn main() {
 }
 ```
 
-[CommonMark](https://commonmark.org/) appears with a copyable destination. The following HTML appears as written.
+Click [the README](README.md) to preview another local file. [CommonMark](https://commonmark.org/) appears with a copyable web address. The following HTML appears as written.
 
 <div>Literal HTML</div>
+
+## Block quotes and task lists
+
+> Quick View keeps text selectable across headings, lists, and code.
+>
+> A quote can include a [link](https://commonmark.org/) and `inline code`.
+
+- [x] Open the sample in Quick View.
+- [ ] Try copying across multiple blocks.
+
+---
+
+### Preview elements
+
+| Element | Example |
+| --- | --- |
+| Emphasis | **Strong** and *emphasized* text |
+| Code | `println!()` |
+
+### Local image
+
+![Three colored bars on a dark background](sample-image.png)
+
+You can select and copy text before and after the image.

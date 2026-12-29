@@ -2,7 +2,7 @@ use deshcmd_viewer_host::{
     Catalog,
     native::{
         BlockKind, EMPHASIS, INLINE_CODE, NativeViewer, PreviewError, PreviewRequest,
-        STRIKETHROUGH, STRONG, Snapshot,
+        STRIKETHROUGH, STRONG, Snapshot, abi,
     },
 };
 use std::{env, fs, path::Path, process::Command};
@@ -81,17 +81,20 @@ fn request(path: &Path) -> PreviewRequest<'_> {
 }
 
 #[test]
-fn renders_commonmark_with_styles_and_inert_links() {
+fn renders_commonmark_with_presentation_links_and_images() {
     with_viewer(|viewer, path| {
-        fs::write(path, "\u{feff}# Café\n\nA ***word***, `code` and ~~old~~. [Link](https://example.com/)\n\n3. First\n   - Nested\n4. Second\n\n```html\n  <p>literal</p>\n```\n\n<script>text</script>\n").unwrap();
+        fs::write(path, "\u{feff}# Café\n\nA ***word***, `code` and ~~old~~. [Link](https://example.com/)\n\n3. First\n   - Nested\n4. Second\n\n```html\n  <p>literal</p>\n```\n\n<script>text</script>\n\n![Local chart](media/chart.png)\n").unwrap();
         let request = request(path);
         let rendered = viewer.prepare(&request).unwrap();
         assert_eq!(viewer.prefetch(&request).unwrap(), rendered);
-        let Snapshot::Document(blocks) = rendered else {
-            panic!("expected a document");
+        let Snapshot::StyledDocument { style, blocks } = rendered else {
+            panic!("expected a styled document");
         };
+        assert_eq!(style.background, Some([57, 57, 57]));
+        assert_eq!(style.monospace, Some(true));
+        assert_eq!(style.heading_percent, Some([120, 112, 106, 100, 100, 100]));
         assert_eq!(blocks[0].kind, BlockKind::Heading);
-        assert_eq!(blocks[0].text, "Café");
+        assert_eq!(blocks[0].text, "# Café");
         assert_eq!(
             blocks[1].text,
             "A word, code and old. Link (https://example.com/)"
@@ -111,7 +114,9 @@ fn renders_commonmark_with_styles_and_inert_links() {
             [
                 ("word", STRONG | EMPHASIS),
                 ("code", INLINE_CODE),
-                ("old", STRIKETHROUGH)
+                ("old", STRIKETHROUGH),
+                ("Link", abi::LINK),
+                ("https://example.com/", abi::LINK_TARGET),
             ]
         );
         assert_eq!(blocks[2].kind, BlockKind::ListLine);
@@ -121,6 +126,16 @@ fn renders_commonmark_with_styles_and_inert_links() {
         assert_eq!(blocks[5].kind, BlockKind::Code);
         assert_eq!(blocks[5].text, "  <p>literal</p>");
         assert_eq!(blocks[6].text.trim_end(), "<script>text</script>");
+        assert_eq!(blocks[7].text, "Local chart");
+        assert_eq!(blocks[7].kind, BlockKind::Image("media/chart.png".into()));
+
+        fs::write(path, "").unwrap();
+        let Snapshot::StyledDocument { blocks, .. } = viewer.prepare(&request).unwrap() else {
+            panic!("expected an empty styled document");
+        };
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+        assert!(blocks[0].text.is_empty());
     });
 }
 

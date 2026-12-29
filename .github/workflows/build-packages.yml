@@ -69,9 +69,9 @@ jobs:
             target: x86_64-pc-windows-msvc
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             target: x86_64-apple-darwin
-          - runner: macos-15
+          - runner: macos-26
             target: aarch64-apple-darwin
     defaults:
       run:
@@ -94,6 +94,14 @@ jobs:
 
       - name: Build release library
         run: cargo +stable build --locked --release --lib --target $env:TARGET
+
+      - name: Verify macOS deployment target
+        if: runner.os == 'macOS'
+        run: |
+          $buildVersion = xcrun vtool -show-build "target/$env:TARGET/release/libdeshcmd_markdown.dylib"
+          if ($LASTEXITCODE -ne 0 -or -not ($buildVersion -match '^\s*minos\s+12\.0\s*$')) {
+            throw "Expected the release library to target macOS 12.0."
+          }
 
       - name: Test native viewer
         run: cargo +stable test --locked --release --target $env:TARGET

@@ -1,6 +1,6 @@
 [package]
 name = "deshcmd-markdown"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -9,12 +9,12 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-deshcmd-viewer-sdk = { git = "https://github.com/deshaion/deshcmd.git", rev = "429d55fd26f1de0e530c1589b6f909de7d7f18a8" }
+deshcmd-viewer-sdk = { git = "https://github.com/deshaion/deshcmd.git", rev = "674abef9eb8a2838142aa5b7a25b772b7bcac448" }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-deshcmd-viewer-host = { git = "https://github.com/deshaion/deshcmd.git", rev = "429d55fd26f1de0e530c1589b6f909de7d7f18a8" }
+deshcmd-viewer-host = { git = "https://github.com/deshaion/deshcmd.git", rev = "674abef9eb8a2838142aa5b7a25b772b7bcac448" }
 tempfile = "3"
